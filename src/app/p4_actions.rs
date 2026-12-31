@@ -402,8 +402,31 @@ impl VersioningApp {
             }
             self.inline_edit_readonly = false;
         }
+        let prev_text = std::fs::read_to_string(&path).ok();
         match std::fs::write(&path, &self.inline_edit_buf) {
             Ok(()) => {
+                let ws_root = if is_p4 {
+                    self.p4_config.workspace_dir.trim().to_string()
+                } else {
+                    self.left_path.trim().to_string()
+                };
+                let rel_log = path
+                    .strip_prefix(std::path::Path::new(&ws_root))
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let diff_txt = prev_text.map(|old| {
+                    compare::diff_strings(&rel_log, &old, &self.inline_edit_buf, 3).unified
+                });
+                crate::activity_db::record_edit_async(
+                    ws_root,
+                    rel_log,
+                    "inline_save",
+                    "inline_editor",
+                    self.inline_edit_buf.len() as u64,
+                    "Saved via inline editor".into(),
+                    diff_txt,
+                );
                 self.inline_edit_dirty = false;
                 self.inline_edit_readonly = false;
                 self.inline_edit_error = None;
@@ -645,6 +668,31 @@ impl VersioningApp {
         self.p4_write_busy = true;
         self.console_open = true;
         self.push_console_log(ConsoleLogLevel::Cmd, format!("{label}"));
+        let low = label.to_ascii_lowercase();
+        let act_kind = if low.contains("edit") {
+            "p4_edit"
+        } else if low.contains("delete") {
+            "p4_delete"
+        } else if low.contains("revert") {
+            "p4_revert"
+        } else if low.contains("sync") {
+            "p4_sync"
+        } else if low.contains("shelve") {
+            "p4_shelve"
+        } else if low.contains("submit") {
+            "p4_submit"
+        } else {
+            "p4_action"
+        };
+        crate::activity_db::record_edit_async(
+            self.p4_config.workspace_dir.trim().to_string(),
+            label.clone(),
+            act_kind,
+            "p4",
+            0,
+            label.clone(),
+            None,
+        );
         self.status_banner = format!("Running {label}...");
         let cfg = self.p4_config.clone();
         let dev = self.p4_dev_mode;
@@ -738,6 +786,46 @@ impl VersioningApp {
             if self.p4_depot_selected_node.is_none() {
                 self.load_p4_depot_activity(acc, true);
             }
+        }
+    }
+
+    pub fn refresh_local_logs(&mut self) {
+        self.local_logs_busy = true;
+        let q = crate::activity_db::EditLogQuery {
+            project_root: if self.local_log_all_projects {
+                None
+            } else {
+                let ws = self.p4_config.workspace_dir.trim().to_string();
+                if ws.is_empty() { None } else { Some(ws) }
+            },
+            day_filter: self.local_log_day_filter.clone(),
+            time_filter: self.local_log_time_filter.clone(),
+            action_filter: self.local_log_action_filter.clone(),
+            search: self.local_log_search.clone(),
+            asc: self.local_log_asc,
+            limit: 400,
+        };
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let (rows, days) = crate::activity_db::query_logs(&q).unwrap_or_default();
+            let _ = tx.send(WorkerMsg::ActivityLogsDone(rows, days));
+        });
+    }
+
+    pub fn load_local_log_diff(&mut self, row: crate::activity_db::EditLogRow) {
+        self.selected_local_log_id = Some(row.id);
+        if row.has_diff {
+            self.p4_diff_busy = true;
+            self.selected_p4_file = Some(row.rel_path.clone());
+            let tx = self.tx.clone();
+            let rel = row.rel_path.clone();
+            let id = row.id;
+            thread::spawn(move || {
+                let d = crate::activity_db::read_log_diff(id).ok().flatten();
+                let _ = tx.send(WorkerMsg::ActivityDiffDone(rel, d));
+            });
+        } else {
+            self.load_p4_diff(row.rel_path);
         }
     }
 

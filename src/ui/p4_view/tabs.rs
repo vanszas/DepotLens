@@ -136,6 +136,39 @@ pub(super) fn render_p4_browser(app: &mut VersioningApp, bui: &mut egui::Ui) {
 }
 
 pub(super) fn render_p4_history(app: &mut VersioningApp, bui: &mut egui::Ui) {
+    bui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let depot_act = !app.history_mode_local;
+        if ui
+            .add(
+                egui::Button::new(RichText::new("Depot CLs").size(10.5).color(if depot_act { theme::ACCENT_TEXT } else { theme::MUTED }))
+                    .fill(if depot_act { theme::ACCENT } else { theme::PANEL })
+                    .corner_radius(egui::CornerRadius::same(5)),
+            )
+            .clicked()
+        {
+            app.history_mode_local = false;
+        }
+        let local_act = app.history_mode_local;
+        if ui
+            .add(
+                egui::Button::new(RichText::new("Local Edit Log").size(10.5).color(if local_act { theme::ACCENT_TEXT } else { theme::MUTED }))
+                    .fill(if local_act { theme::ACCENT } else { theme::PANEL })
+                    .corner_radius(egui::CornerRadius::same(5)),
+            )
+            .clicked()
+        {
+            app.history_mode_local = true;
+            app.refresh_local_logs();
+        }
+    });
+    bui.separator();
+
+    if app.history_mode_local {
+        local_history::render_local_edit_log(app, bui);
+        return;
+    }
+
     let Some(ref snap) = app.p4_snapshot else {
         bui.centered_and_justified(|ui| {
             ui.label(RichText::new("Connect to load P4 history").color(theme::MUTED));

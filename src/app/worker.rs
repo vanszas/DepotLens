@@ -271,6 +271,34 @@ impl VersioningApp {
                         }
                     }
                 }
+                WorkerMsg::ActivityLogsDone(rows, days) => {
+                    self.local_logs_busy = false;
+                    self.local_logs = rows;
+                    self.local_log_days = days;
+                }
+                WorkerMsg::ActivityDiffDone(rel, maybe_diff) => {
+                    self.p4_diff_busy = false;
+                    if let Some(unified) = maybe_diff {
+                        self.p4_file_diff = Some(FileDiffResult {
+                            rel_path: rel,
+                            is_binary: false,
+                            is_image: false,
+                            left_size: None,
+                            right_size: None,
+                            note: Some("Snapshot from SQLite local edit history".into()),
+                            full_rows: Vec::new(),
+                            hunk_rows: Vec::new(),
+                            hunk_count: 0,
+                            unified,
+                            added_lines: 0,
+                            removed_lines: 0,
+                        });
+                        self.p4_diff_error = None;
+                        self.p4_right_tab = P4RightTab::Diff;
+                    } else {
+                        self.p4_diff_error = Some("No stored diff snapshot for this entry.".into());
+                    }
+                }
                 WorkerMsg::P4DepotActivityDone(act) => {
                     self.p4_depot_activity_busy = false;
                     self.p4_depot_activity = Some(act);
@@ -652,6 +680,7 @@ impl eframe::App for VersioningApp {
             || self.p4_depot_busy
             || !self.p4_depot_loading_nodes.is_empty()
             || self.p4_depot_activity_busy
+            || self.local_logs_busy
             || self.p4_team_busy
             || self.p4_annotate_busy
             || self.p4_write_busy

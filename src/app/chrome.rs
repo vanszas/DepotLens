@@ -20,6 +20,7 @@ const PALETTE_CMDS: &[PaletteCmd] = &[
     PaletteCmd { label: "> Refresh P4 Workspace", hint: "Rescan", id: 9 },
     PaletteCmd { label: "> View All Depots (//)", hint: "Browse & switch depots", id: 10 },
     PaletteCmd { label: "> Get Latest Revision (p4 sync)", hint: "Preview & sync", id: 11 },
+    PaletteCmd { label: "> View Local Edit Log (SQLite)", hint: "History & diffs", id: 12 },
 ];
 
 impl VersioningApp {
@@ -225,6 +226,12 @@ impl VersioningApp {
                         .unwrap_or_else(|| "...".into());
                     self.page = Page::Perforce;
                     self.preview_p4_sync(scope);
+                }
+                12 => {
+                    self.page = Page::Perforce;
+                    self.p4_tab = P4SubTab::Changes;
+                    self.history_mode_local = true;
+                    self.refresh_local_logs();
                 }
                 _ => {}
             }

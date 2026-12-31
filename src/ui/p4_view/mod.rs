@@ -18,6 +18,7 @@ use crate::win_walk;
 mod console;
 mod depot_tree;
 mod left_pane;
+mod local_history;
 mod modals;
 mod right_pane;
 mod tabs;

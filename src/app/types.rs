@@ -446,5 +446,7 @@ pub(super) enum WorkerMsg {
     },
     CompareStorageDone(Option<PathBuf>, Vec<vcs_p4::StorageFolderStat>),
     UpdateCheckDone(Result<UpdateInfo, String>),
+    ActivityLogsDone(Vec<crate::activity_db::EditLogRow>, Vec<String>),
+    ActivityDiffDone(String, Option<String>),
 }
 
