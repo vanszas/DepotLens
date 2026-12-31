@@ -730,6 +730,12 @@ impl eframe::App for VersioningApp {
                                     ui.close_menu();
                                 }
                             });
+                            ui.separator();
+                            if ui.button("+ Add User / Setup...").clicked() {
+                                self.page = Page::Settings;
+                                self.settings_tab = SettingsTab::Setup;
+                                ui.close_menu();
+                            }
                         },
                     );
                     if let Some(n) = apply_prof {

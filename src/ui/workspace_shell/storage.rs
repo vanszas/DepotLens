@@ -590,15 +590,20 @@ pub fn render_storage_pane(
                         let _ = std::process::Command::new("explorer").arg(&p_clone).spawn();
                         ui.close_menu();
                     }
+                    let rel_cm = p_clone
+                        .strip_prefix(std::path::Path::new(ws_root))
+                        .unwrap_or(&p_clone)
+                        .to_string_lossy()
+                        .replace('\\', "/");
                     if ui.button("Why ignored / tracked?").clicked() {
-                        out.explain_path = Some((name_cm.clone(), !is_file));
+                        out.explain_path = Some((rel_cm.clone(), !is_file));
                         ui.close_menu();
                     }
                     if ui.button("Add to .p4ignore").clicked() {
                         out.add_ignore_rule = Some(if is_file {
-                            name_cm.clone()
+                            rel_cm
                         } else {
-                            format!("{name_cm}/")
+                            format!("{}/", rel_cm.trim_end_matches('/'))
                         });
                         ui.close_menu();
                     }

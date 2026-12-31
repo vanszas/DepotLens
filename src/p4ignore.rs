@@ -8,6 +8,8 @@ struct Rule {
     pattern: String,
     scope_prefix: Option<String>,
     raw_rule: String,
+    source_file: String,
+    line_no: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -15,6 +17,8 @@ pub struct IgnoreExplanation {
     pub ignored: bool,
     pub matched_rule: Option<String>,
     pub scope: String,
+    pub source_file: String,
+    pub line_no: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -33,7 +37,7 @@ impl IgnoreRules {
         for name in [".p4ignore.txt", ".p4ignore", ".gitignore"] {
             let p = root.join(name);
             if let Ok(text) = std::fs::read_to_string(p) {
-                out.parse_str(&text);
+                out.parse_str_with_source(&text, "", name);
             }
         }
         out
@@ -55,7 +59,7 @@ impl IgnoreRules {
                 for ign in [".p4ignore.txt", ".p4ignore"] {
                     let ip = p.join(ign);
                     if let Ok(text) = std::fs::read_to_string(ip) {
-                        out.parse_str_with_prefix(&text, &name);
+                        out.parse_str_with_source(&text, &name, &format!("{name}/{ign}"));
                     }
                 }
             }
@@ -68,13 +72,17 @@ impl IgnoreRules {
     }
 
     pub fn parse_str_with_prefix(&mut self, text: &str, prefix: &str) {
+        self.parse_str_with_source(text, prefix, ".p4ignore.txt");
+    }
+
+    pub fn parse_str_with_source(&mut self, text: &str, prefix: &str, source_file: &str) {
         let norm_prefix = prefix.replace('\\', "/").trim_matches('/').to_ascii_lowercase();
         let scope_prefix = if norm_prefix.is_empty() {
             None
         } else {
             Some(norm_prefix)
         };
-        for raw_line in text.lines() {
+        for (line_idx, raw_line) in text.lines().enumerate() {
             let mut line = raw_line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -111,6 +119,8 @@ impl IgnoreRules {
                 pattern: norm,
                 scope_prefix: scope_prefix.clone(),
                 raw_rule: raw_line.trim().to_string(),
+                source_file: source_file.to_string(),
+                line_no: line_idx + 1,
             });
         }
     }
@@ -131,6 +141,8 @@ impl IgnoreRules {
         let mut ignored = false;
         let mut matched_rule: Option<String> = None;
         let mut scope = String::from("root");
+        let mut source_file = String::new();
+        let mut line_no = 0usize;
         for rule in &self.rules {
             let target = if let Some(ref sp) = rule.scope_prefix {
                 if norm == *sp {
@@ -155,6 +167,8 @@ impl IgnoreRules {
                 ignored = !rule.negated;
                 matched_rule = Some(rule.raw_rule.clone());
                 scope = rule.scope_prefix.clone().unwrap_or_else(|| "root".into());
+                source_file = rule.source_file.clone();
+                line_no = rule.line_no;
                 continue;
             }
             let matched = if rule.anchored || rule.pattern.contains('/') {
@@ -170,12 +184,16 @@ impl IgnoreRules {
                 ignored = !rule.negated;
                 matched_rule = Some(rule.raw_rule.clone());
                 scope = rule.scope_prefix.clone().unwrap_or_else(|| "root".into());
+                source_file = rule.source_file.clone();
+                line_no = rule.line_no;
             }
         }
         IgnoreExplanation {
             ignored,
             matched_rule,
             scope,
+            source_file,
+            line_no,
         }
     }
 }

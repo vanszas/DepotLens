@@ -12,6 +12,7 @@ pub enum Page {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
+    Setup,
     Updates,
     Shortcuts,
     Changelog,

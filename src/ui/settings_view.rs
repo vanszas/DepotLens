@@ -11,6 +11,7 @@ pub fn show(app: &mut VersioningApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         for (tab, label) in [
+            (SettingsTab::Setup, "Setup & Accounts"),
             (SettingsTab::Updates, "Updates"),
             (SettingsTab::Shortcuts, "Shortcuts"),
             (SettingsTab::Changelog, "Changelog"),
@@ -44,10 +45,194 @@ pub fn show(app: &mut VersioningApp, ui: &mut egui::Ui) {
     ui.add_space(10.0);
 
     match app.settings_tab {
+        SettingsTab::Setup => show_setup(app, ui),
         SettingsTab::Updates => show_updates(app, ui),
         SettingsTab::Shortcuts => show_shortcuts(app, ui),
         SettingsTab::Changelog => show_changelog(ui),
     }
+}
+
+fn show_setup(app: &mut VersioningApp, ui: &mut egui::Ui) {
+    ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        ui.set_max_width(740.0);
+
+        // Section 1: Perforce Connection & User Login
+        egui::Frame::new()
+            .fill(theme::PANEL)
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(16, 14))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Perforce Connection & User").strong().size(14.0).color(theme::TEXT));
+                ui.label(RichText::new("Configure server, user, workspace, and authenticate via native P4 ticket.").size(11.0).color(theme::MUTED));
+                ui.add_space(8.0);
+                egui::Grid::new("setup_p4_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    ui.label(RichText::new("P4PORT").size(11.5).color(theme::MUTED));
+                    ui.add_sized(Vec2::new(360.0, 24.0), egui::TextEdit::singleline(&mut app.p4_config.port).hint_text("ssl:server:1666"));
+                    ui.end_row();
+                    ui.label(RichText::new("P4USER").size(11.5).color(theme::MUTED));
+                    ui.add_sized(Vec2::new(360.0, 24.0), egui::TextEdit::singleline(&mut app.p4_config.user).hint_text("username"));
+                    ui.end_row();
+                    ui.label(RichText::new("P4CLIENT").size(11.5).color(theme::MUTED));
+                    ui.add_sized(Vec2::new(360.0, 24.0), egui::TextEdit::singleline(&mut app.p4_config.client).hint_text("workspace_client"));
+                    ui.end_row();
+                    ui.label(RichText::new("Workspace Dir").size(11.5).color(theme::MUTED));
+                    ui.horizontal(|ui| {
+                        ui.add_sized(Vec2::new(286.0, 24.0), egui::TextEdit::singleline(&mut app.p4_config.workspace_dir).hint_text("D:\\Workspace"));
+                        if ui.button("Browse...").clicked() {
+                            if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                                app.p4_config.workspace_dir = d.to_string_lossy().to_string();
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(RichText::new("Password").size(11.5).color(theme::MUTED));
+                    ui.add_sized(Vec2::new(360.0, 24.0), egui::TextEdit::singleline(&mut app.p4_password).password(true).hint_text("Kept in memory only"));
+                    ui.end_row();
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Login & Connect").strong().size(11.5).color(theme::ACCENT_TEXT))
+                                .fill(theme::ACCENT)
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .min_size(Vec2::new(124.0, 26.0)),
+                        )
+                        .clicked()
+                    {
+                        app.save_config();
+                        app.login_p4();
+                    }
+                    if ui.button("Auto-Detect (p4 set)").clicked() {
+                        app.auto_detect_p4();
+                    }
+                    if ui.button("Save & Refresh").clicked() {
+                        app.save_config();
+                        app.refresh_p4();
+                    }
+                });
+                if let Some((ok, ref msg)) = app.p4_login_msg {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(msg).monospace().size(10.5).color(if ok { theme::ADDED } else { theme::ERROR }));
+                }
+            });
+
+        ui.add_space(12.0);
+
+        // Section 2: Saved Users & Workspace Profiles
+        let mut apply_p: Option<String> = None;
+        let mut del_p: Option<String> = None;
+        egui::Frame::new()
+            .fill(theme::PANEL)
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(16, 14))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Saved Users & Workspace Profiles").strong().size(14.0).color(theme::TEXT));
+                ui.label(RichText::new("Save the connection above as a profile to switch users or projects in 1 click.").size(11.0).color(theme::MUTED));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        Vec2::new(280.0, 26.0),
+                        egui::TextEdit::singleline(&mut app.new_profile_name)
+                            .hint_text("Profile / User label (e.g. alice-ue5)..."),
+                    );
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("+ Add / Save User Profile").strong().size(11.5).color(theme::ACCENT_TEXT))
+                                .fill(theme::ACCENT)
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .min_size(Vec2::new(170.0, 26.0)),
+                        )
+                        .clicked()
+                    {
+                        let n = std::mem::take(&mut app.new_profile_name);
+                        app.save_current_as_profile(n);
+                    }
+                });
+                ui.add_space(8.0);
+                if app.workspace_profiles.is_empty() {
+                    ui.label(RichText::new("No saved profiles yet.").size(11.0).color(theme::MUTED));
+                } else {
+                    for p in &app.workspace_profiles {
+                        let is_act = p.name == app.active_profile_name;
+                        egui::Frame::new()
+                            .fill(if is_act { theme::NAV_ACTIVE_BG } else { theme::SIDEBAR })
+                            .stroke(egui::Stroke::new(1.0_f32, if is_act { theme::ACCENT } else { theme::BORDER }))
+                            .corner_radius(egui::CornerRadius::same(6))
+                            .inner_margin(egui::Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&p.name).strong().size(11.5).color(theme::TEXT));
+                                    ui.label(RichText::new(format!("{} @ {}", p.p4_user, p.p4_client)).monospace().size(10.5).color(theme::MUTED));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.small_button("Delete").clicked() {
+                                            del_p = Some(p.name.clone());
+                                        }
+                                        if !is_act && ui.small_button("Switch").clicked() {
+                                            apply_p = Some(p.name.clone());
+                                        }
+                                    });
+                                });
+                                if !p.p4_workspace.is_empty() {
+                                    ui.label(RichText::new(&p.p4_workspace).monospace().size(10.0).color(theme::MUTED));
+                                }
+                            });
+                    }
+                }
+            });
+        if let Some(n) = apply_p {
+            app.apply_workspace_profile(&n);
+        }
+        if let Some(n) = del_p {
+            app.delete_workspace_profile(&n);
+        }
+
+        ui.add_space(12.0);
+
+        // Section 3: Local Compare Default Paths
+        egui::Frame::new()
+            .fill(theme::PANEL)
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(16, 14))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Local Compare Default Paths").strong().size(14.0).color(theme::TEXT));
+                ui.add_space(8.0);
+                egui::Grid::new("setup_cmp_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    ui.label(RichText::new("Folder A (Left)").size(11.5).color(theme::MUTED));
+                    ui.horizontal(|ui| {
+                        ui.add_sized(Vec2::new(286.0, 24.0), egui::TextEdit::singleline(&mut app.left_path));
+                        if ui.button("Browse...").clicked() {
+                            if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                                app.left_path = d.to_string_lossy().to_string();
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(RichText::new("Folder B (Right)").size(11.5).color(theme::MUTED));
+                    ui.horizontal(|ui| {
+                        ui.add_sized(Vec2::new(286.0, 24.0), egui::TextEdit::singleline(&mut app.right_path));
+                        if ui.button("Browse...").clicked() {
+                            if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                                app.right_path = d.to_string_lossy().to_string();
+                            }
+                        }
+                    });
+                    ui.end_row();
+                });
+                ui.add_space(8.0);
+                if ui.button("Save Paths").clicked() {
+                    app.save_config();
+                    app.status_banner = "Saved compare paths".into();
+                }
+            });
+    });
 }
 
 fn show_updates(app: &mut VersioningApp, ui: &mut egui::Ui) {
@@ -64,7 +249,7 @@ fn show_updates(app: &mut VersioningApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.set_max_width(680.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Versioning").strong().size(15.0).color(theme::TEXT));
+                ui.label(RichText::new("DepotLens").strong().size(15.0).color(theme::TEXT));
                 theme::badge(
                     ui,
                     &format!("v{}", env!("CARGO_PKG_VERSION")),
@@ -83,7 +268,7 @@ fn show_updates(app: &mut VersioningApp, ui: &mut egui::Ui) {
                 let resp = ui.add_sized(
                     Vec2::new(340.0, 26.0),
                     egui::TextEdit::singleline(&mut app.github_repo)
-                        .hint_text("e.g. my-org/versioning"),
+                        .hint_text("e.g. vanszas/DepotLens"),
                 );
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     save_repo = true;

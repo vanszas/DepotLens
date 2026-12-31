@@ -286,7 +286,7 @@ impl VersioningApp {
             page: Page::Compare,
             ui_zoom: if cfg.ui_zoom > 0.1 { cfg.ui_zoom.clamp(0.70, 1.60) } else { 1.0 },
             keybindings: cfg.keybindings,
-            settings_tab: SettingsTab::Updates,
+            settings_tab: SettingsTab::Setup,
             github_repo: cfg.github_repo,
             update_check_busy: false,
             update_check_result: None,

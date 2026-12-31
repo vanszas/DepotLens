@@ -681,17 +681,25 @@ pub(super) fn render_p4_storage_left(app: &mut VersioningApp, bui: &mut egui::Ui
     if let Some(fp) = out.open_file_diff {
         app.load_p4_diff(fp);
     }
-    if let Some((name, is_dir)) = out.explain_path {
+    if let Some((rel, is_dir)) = out.explain_path {
         let ws = std::path::Path::new(app.p4_config.workspace_dir.trim());
         let rules = crate::p4ignore::IgnoreRules::load_from_root_with_children(ws);
-        let ex = rules.explain_path(&name, is_dir);
-        app.p4_ignore_test_input = name.clone();
+        let ex = rules.explain_path(&rel, is_dir);
+        app.p4_ignore_test_input = rel.clone();
         app.p4_ignore_explain_result = Some(if ex.ignored {
-            format!("IGNORED: `{name}` matched `{}` (scope: {})", ex.matched_rule.unwrap_or_default(), ex.scope)
+            format!(
+                "IGNORED: `{rel}` matched `{}` ({}:{})",
+                ex.matched_rule.unwrap_or_default(),
+                ex.source_file,
+                ex.line_no
+            )
         } else if let Some(rule) = ex.matched_rule {
-            format!("TRACKED (negated): `{name}` matched `{rule}` (scope: {})", ex.scope)
+            format!(
+                "TRACKED (negated): `{rel}` matched `{rule}` ({}:{})",
+                ex.source_file, ex.line_no
+            )
         } else {
-            format!("TRACKED: `{name}` — no .p4ignore rule matched")
+            format!("TRACKED: `{rel}` — no .p4ignore rule matched")
         });
     }
     if let Some(rule) = out.add_ignore_rule {
@@ -734,9 +742,25 @@ pub(super) fn render_p4_storage_left(app: &mut VersioningApp, bui: &mut egui::Ui
             }
         }
     });
-    if let Some(ref res) = app.p4_ignore_explain_result {
+    if let Some(res) = app.p4_ignore_explain_result.clone() {
         let col = if res.starts_with("IGNORED") { theme::WARN } else { theme::ADDED };
-        bui.label(RichText::new(res).monospace().size(9.5).color(col));
+        let mut open_ign = false;
+        bui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(&res).monospace().size(9.5).color(col));
+            if ui.small_button("Open .p4ignore").clicked() {
+                open_ign = true;
+            }
+        });
+        if open_ign {
+            let ws = std::path::Path::new(app.p4_config.workspace_dir.trim());
+            for f in [".p4ignore.txt", ".p4ignore"] {
+                let p = ws.join(f);
+                if p.is_file() {
+                    app.open_inline_editor(p);
+                    break;
+                }
+            }
+        }
     }
 }
 
