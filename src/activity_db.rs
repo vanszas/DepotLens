@@ -17,6 +17,7 @@ pub struct EditLogRow {
     pub rel_path: String,
     pub action: String,
     pub source: String,
+    pub user_name: String,
     pub size_bytes: u64,
     pub summary: String,
     pub has_diff: bool,
@@ -38,6 +39,7 @@ struct WriteJob {
     rel_path: String,
     action: String,
     source: String,
+    user_name: String,
     size_bytes: u64,
     summary: String,
     diff_text: Option<String>,
@@ -74,6 +76,7 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
              rel_path TEXT NOT NULL,
              action TEXT NOT NULL,
              source TEXT NOT NULL,
+             user_name TEXT NOT NULL DEFAULT '',
              size_bytes INTEGER NOT NULL DEFAULT 0,
              summary TEXT NOT NULL DEFAULT '',
              diff_text TEXT
@@ -81,7 +84,12 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
          CREATE INDEX IF NOT EXISTS idx_edit_logs_proj_ts ON edit_logs(project_root, ts DESC);
          CREATE INDEX IF NOT EXISTS idx_edit_logs_date_ts ON edit_logs(date_str, ts DESC);",
     )
-    .map_err(|e| format!("SQLite schema error: {e}"))
+    .map_err(|e| format!("SQLite schema error: {e}"))?;
+    let _ = conn.execute(
+        "ALTER TABLE edit_logs ADD COLUMN user_name TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    Ok(())
 }
 
 fn unix_now() -> i64 {
@@ -152,8 +160,23 @@ fn writer_tx() -> &'static mpsc::Sender<WriteJob> {
     })
 }
 
+pub fn normalize_project_root(raw: &str) -> String {
+    let mut s = raw.trim().replace('\\', "/");
+    while s.ends_with('/') {
+        s.pop();
+    }
+    let bytes = s.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let up = bytes[0].to_ascii_uppercase() as char;
+        s = format!("{up}{}", &s[1..]);
+    }
+    s
+}
+
 fn insert_job(conn: &Connection, ts: i64, job: WriteJob) -> Result<(), String> {
     let (date_str, time_str, hour) = format_local_parts(ts);
+    let proj = normalize_project_root(&job.project_root);
+    let rel = job.rel_path.replace('\\', "/");
     let diff = job.diff_text.map(|mut d| {
         if d.len() > MAX_DIFF_BYTES {
             d.truncate(MAX_DIFF_BYTES);
@@ -161,18 +184,41 @@ fn insert_job(conn: &Connection, ts: i64, job: WriteJob) -> Result<(), String> {
         }
         d
     });
+    if diff.is_none() {
+        let existing: Result<i64, _> = conn.query_row(
+            "SELECT id FROM edit_logs
+             WHERE LOWER(project_root) = LOWER(?1)
+               AND LOWER(rel_path) = LOWER(?2)
+               AND action = ?3
+               AND size_bytes = ?4
+               AND summary = ?5
+               AND ts >= ?6
+             ORDER BY id DESC LIMIT 1",
+            params![proj, rel, job.action, job.size_bytes as i64, job.summary, ts - 60],
+            |r| r.get(0),
+        );
+        if let Ok(id) = existing {
+            conn.execute(
+                "UPDATE edit_logs SET ts = ?1, date_str = ?2, time_str = ?3, hour = ?4 WHERE id = ?5",
+                params![ts, date_str, time_str, hour, id],
+            )
+            .map_err(|e| format!("SQLite dedup update error: {e}"))?;
+            return Ok(());
+        }
+    }
     conn.execute(
-        "INSERT INTO edit_logs (ts, date_str, time_str, hour, project_root, rel_path, action, source, size_bytes, summary, diff_text)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO edit_logs (ts, date_str, time_str, hour, project_root, rel_path, action, source, user_name, size_bytes, summary, diff_text)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             ts,
             date_str,
             time_str,
             hour,
-            job.project_root.replace('\\', "/"),
-            job.rel_path.replace('\\', "/"),
+            proj,
+            rel,
             job.action,
             job.source,
+            job.user_name,
             job.size_bytes as i64,
             job.summary,
             diff,
@@ -187,15 +233,22 @@ pub fn record_edit_async(
     rel_path: String,
     action: &str,
     source: &str,
+    user_name: String,
     size_bytes: u64,
     summary: String,
     diff_text: Option<String>,
 ) {
+    let resolved_user = if user_name.trim().is_empty() {
+        std::env::var("USERNAME").unwrap_or_else(|_| "local".to_string())
+    } else {
+        user_name.trim().to_string()
+    };
     let _ = writer_tx().send(WriteJob {
         project_root,
         rel_path,
         action: action.to_string(),
         source: source.to_string(),
+        user_name: resolved_user,
         size_bytes,
         summary,
         diff_text,
@@ -207,7 +260,7 @@ fn query_conn(conn: &Connection, q: &EditLogQuery) -> Result<(Vec<EditLogRow>, V
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
 
     if let Some(ref proj) = q.project_root {
-        let p = proj.trim().replace('\\', "/");
+        let p = normalize_project_root(proj);
         if !p.is_empty() {
             clauses.push("LOWER(project_root) = LOWER(?)".to_string());
             values.push(rusqlite::types::Value::Text(p));
@@ -280,7 +333,7 @@ fn query_conn(conn: &Connection, q: &EditLogQuery) -> Result<(Vec<EditLogRow>, V
     };
     let lim = q.limit.clamp(1, 2000) as i64;
     let sql = format!(
-        "SELECT id, ts, date_str, time_str, project_root, rel_path, action, source, size_bytes, summary, (diff_text IS NOT NULL AND LENGTH(diff_text) > 0)
+        "SELECT id, ts, date_str, time_str, project_root, rel_path, action, source, user_name, size_bytes, summary, (diff_text IS NOT NULL AND LENGTH(diff_text) > 0)
          FROM edit_logs {where_sql} {order_sql} LIMIT {lim}"
     );
 
@@ -298,9 +351,10 @@ fn query_conn(conn: &Connection, q: &EditLogQuery) -> Result<(Vec<EditLogRow>, V
                 rel_path: r.get(5)?,
                 action: r.get(6)?,
                 source: r.get(7)?,
-                size_bytes: r.get::<_, i64>(8)?.max(0) as u64,
-                summary: r.get(9)?,
-                has_diff: r.get::<_, i64>(10)? != 0,
+                user_name: r.get(8)?,
+                size_bytes: r.get::<_, i64>(9)?.max(0) as u64,
+                summary: r.get(10)?,
+                has_diff: r.get::<_, i64>(11)? != 0,
             })
         })
         .map_err(|e| format!("SQLite query error: {e}"))?;
@@ -343,7 +397,7 @@ pub fn read_log_diff(id: i64) -> Result<Option<String>, String> {
 pub fn clear_logs(project_root: Option<&str>) -> Result<usize, String> {
     let conn = open_db()?;
     let count = if let Some(proj) = project_root {
-        let p = proj.trim().replace('\\', "/");
+        let p = normalize_project_root(proj);
         conn.execute(
             "DELETE FROM edit_logs WHERE LOWER(project_root) = LOWER(?1)",
             params![p],
@@ -373,6 +427,7 @@ mod tests {
                 rel_path: "Source/A.cpp".into(),
                 action: "inline_save".into(),
                 source: "inline_editor".into(),
+                user_name: "dev_user".into(),
                 size_bytes: 120,
                 summary: "first".into(),
                 diff_text: Some("-old\n+new".into()),
@@ -387,6 +442,7 @@ mod tests {
                 rel_path: "Config/B.ini".into(),
                 action: "p4_edit".into(),
                 source: "p4".into(),
+                user_name: "dev_user".into(),
                 size_bytes: 40,
                 summary: "second".into(),
                 diff_text: None,
@@ -426,5 +482,141 @@ mod tests {
         .unwrap();
         assert_eq!(asc_rows.len(), 1);
         assert!(asc_rows[0].has_diff);
+    }
+
+    #[test]
+    fn normalize_and_dedup_same_root() {
+        assert_eq!(normalize_project_root("d:\\ProjA\\"), "D:/ProjA");
+        assert_eq!(normalize_project_root("D:/ProjA/"), "D:/ProjA");
+
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let now = unix_now();
+        insert_job(
+            &conn,
+            now - 5,
+            WriteJob {
+                project_root: "d:\\ProjA\\".into(),
+                rel_path: "Source/A.cpp".into(),
+                action: "external_edit".into(),
+                source: "p4_scan".into(),
+                user_name: "dev".into(),
+                size_bytes: 50,
+                summary: "same".into(),
+                diff_text: None,
+            },
+        )
+        .unwrap();
+        insert_job(
+            &conn,
+            now,
+            WriteJob {
+                project_root: "D:/ProjA/".into(),
+                rel_path: "Source/A.cpp".into(),
+                action: "external_edit".into(),
+                source: "local_scan".into(),
+                user_name: "dev".into(),
+                size_bytes: 50,
+                summary: "same".into(),
+                diff_text: None,
+            },
+        )
+        .unwrap();
+
+        let (rows, _) = query_conn(
+            &conn,
+            &EditLogQuery {
+                project_root: Some("d:/proja".into()),
+                day_filter: "All Days".into(),
+                time_filter: "All Day".into(),
+                action_filter: "All".into(),
+                search: String::new(),
+                asc: false,
+                limit: 100,
+            },
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].project_root, "D:/ProjA");
+    }
+}
+
+pub fn unified_to_diff_result(rel_path: String, unified: String) -> crate::compare::FileDiffResult {
+    use crate::compare::{DiffLineKind, DiffRow, FileDiffResult};
+    let mut full_rows = Vec::new();
+    let mut added_lines = 0usize;
+    let mut removed_lines = 0usize;
+    let mut hunk_count = 0usize;
+    let mut ln = 1usize;
+    for line in unified.lines() {
+        if line.starts_with("---") || line.starts_with("+++") {
+            continue;
+        }
+        if line.starts_with("@@") {
+            hunk_count += 1;
+            full_rows.push(DiffRow {
+                left_no: None,
+                left_text: line.to_string(),
+                left_kind: DiffLineKind::HunkHeader,
+                left_segments: Vec::new(),
+                right_no: None,
+                right_text: line.to_string(),
+                right_kind: DiffLineKind::HunkHeader,
+                right_segments: Vec::new(),
+            });
+        } else if let Some(rest) = line.strip_prefix('+') {
+            added_lines += 1;
+            full_rows.push(DiffRow {
+                left_no: None,
+                left_text: String::new(),
+                left_kind: DiffLineKind::Equal,
+                left_segments: Vec::new(),
+                right_no: Some(ln),
+                right_text: rest.to_string(),
+                right_kind: DiffLineKind::Insert,
+                right_segments: Vec::new(),
+            });
+            ln += 1;
+        } else if let Some(rest) = line.strip_prefix('-') {
+            removed_lines += 1;
+            full_rows.push(DiffRow {
+                left_no: Some(ln),
+                left_text: rest.to_string(),
+                left_kind: DiffLineKind::Delete,
+                left_segments: Vec::new(),
+                right_no: None,
+                right_text: String::new(),
+                right_kind: DiffLineKind::Equal,
+                right_segments: Vec::new(),
+            });
+        } else {
+            let txt = line.strip_prefix(' ').unwrap_or(line).to_string();
+            full_rows.push(DiffRow {
+                left_no: Some(ln),
+                left_text: txt.clone(),
+                left_kind: DiffLineKind::Equal,
+                left_segments: Vec::new(),
+                right_no: Some(ln),
+                right_text: txt,
+                right_kind: DiffLineKind::Equal,
+                right_segments: Vec::new(),
+            });
+            ln += 1;
+        }
+    }
+    let hunk_rows = full_rows.clone();
+    FileDiffResult {
+        rel_path,
+        is_binary: false,
+        is_image: false,
+        left_size: None,
+        right_size: None,
+        note: Some("Snapshot from SQLite local edit history".into()),
+        full_rows,
+        hunk_rows,
+        hunk_count,
+        unified,
+        added_lines,
+        removed_lines,
     }
 }

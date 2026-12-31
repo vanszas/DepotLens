@@ -6,6 +6,7 @@ pub enum Page {
     Overview,
     Perforce,
     Compare,
+    Activity,
     Mcp,
     Settings,
 }

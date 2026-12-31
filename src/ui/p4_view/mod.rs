@@ -29,6 +29,10 @@ use modals::*;
 use right_pane::*;
 use tabs::*;
 
+pub fn show_local_activity_page(app: &mut VersioningApp, ui: &mut egui::Ui) {
+    local_history::show_activity_page(app, ui);
+}
+
 pub(super) fn resolve_p4_local_size(
     ws_dir: &str,
     full_path: &str,

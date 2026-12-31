@@ -418,11 +418,17 @@ impl VersioningApp {
                 let diff_txt = prev_text.map(|old| {
                     compare::diff_strings(&rel_log, &old, &self.inline_edit_buf, 3).unified
                 });
+                let active_user = if self.p4_config.user.trim().is_empty() {
+                    std::env::var("USERNAME").unwrap_or_else(|_| "local".to_string())
+                } else {
+                    self.p4_config.user.trim().to_string()
+                };
                 crate::activity_db::record_edit_async(
-                    ws_root,
+                    crate::activity_db::normalize_project_root(&ws_root),
                     rel_log,
                     "inline_save",
                     "inline_editor",
+                    active_user,
                     self.inline_edit_buf.len() as u64,
                     "Saved via inline editor".into(),
                     diff_txt,
@@ -684,11 +690,17 @@ impl VersioningApp {
         } else {
             "p4_action"
         };
+        let active_user = if self.p4_config.user.trim().is_empty() {
+            std::env::var("USERNAME").unwrap_or_else(|_| "local".to_string())
+        } else {
+            self.p4_config.user.trim().to_string()
+        };
         crate::activity_db::record_edit_async(
             self.p4_config.workspace_dir.trim().to_string(),
             label.clone(),
             act_kind,
             "p4",
+            active_user,
             0,
             label.clone(),
             None,
@@ -789,21 +801,93 @@ impl VersioningApp {
         }
     }
 
+    pub fn local_log_project_sources(&self) -> Vec<(String, String, &'static str)> {
+        let p4_root = crate::activity_db::normalize_project_root(&self.p4_config.workspace_dir);
+        let local_l = crate::activity_db::normalize_project_root(&self.left_path);
+        let local_r = crate::activity_db::normalize_project_root(&self.right_path);
+
+        let stream_leaf = self
+            .p4_snapshot
+            .as_ref()
+            .and_then(|s| s.info.get("Client stream"))
+            .and_then(|st| st.trim_end_matches('/').rsplit('/').next())
+            .filter(|s| !s.is_empty());
+
+        let name_for = |root: &str, game_dirs: &[String], stream_opt: Option<&str>| -> String {
+            let base = game_dirs
+                .first()
+                .map(|s| s.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| root.rsplit('/').next().unwrap_or(root));
+            if let Some(st) = stream_opt {
+                if !st.eq_ignore_ascii_case(base) {
+                    return format!("{base} ({st})");
+                }
+            }
+            base.to_string()
+        };
+
+        let mut sources = Vec::new();
+        let mut p4_base = String::new();
+        if !p4_root.is_empty() {
+            let same_as_local = (!local_l.is_empty() && p4_root.eq_ignore_ascii_case(&local_l))
+                || (!local_r.is_empty() && p4_root.eq_ignore_ascii_case(&local_r));
+            let base = name_for(&p4_root, &self.p4_detected_game_dirs, None);
+            p4_base = base.clone();
+            let folder_leaf = p4_root.rsplit('/').next().unwrap_or(&p4_root);
+            let label = if let Some(st) = stream_leaf {
+                if st.eq_ignore_ascii_case(folder_leaf) {
+                    st.to_string()
+                } else {
+                    format!("{folder_leaf} · {st}")
+                }
+            } else {
+                base
+            };
+            let kind = if same_as_local { "P4+LOCAL" } else { "P4" };
+            sources.push((p4_root.clone(), label, kind));
+        }
+        if !local_l.is_empty() && !p4_root.eq_ignore_ascii_case(&local_l) {
+            let raw_name = name_for(&local_l, &self.detected_game_dirs, None);
+            let folder_leaf = local_l.rsplit('/').next().unwrap_or(&local_l);
+            let label = if !p4_base.is_empty() && raw_name.eq_ignore_ascii_case(&p4_base) {
+                folder_leaf.to_string()
+            } else {
+                raw_name
+            };
+            sources.push((local_l.clone(), label, "LOCAL"));
+        }
+        if !local_r.is_empty()
+            && !p4_root.eq_ignore_ascii_case(&local_r)
+            && !local_l.eq_ignore_ascii_case(&local_r)
+        {
+            let folder_leaf = local_r.rsplit('/').next().unwrap_or(&local_r).to_string();
+            sources.push((local_r, folder_leaf, "LOCAL R"));
+        }
+        sources
+    }
+
+    pub fn active_local_log_root(&self) -> Option<String> {
+        if self.local_log_project_filter == "__ALL__" || self.local_log_all_projects {
+            return None;
+        }
+        if !self.local_log_project_filter.is_empty() {
+            return Some(self.local_log_project_filter.clone());
+        }
+        self.local_log_project_sources().into_iter().next().map(|(r, _, _)| r)
+    }
+
     pub fn refresh_local_logs(&mut self) {
         self.local_logs_busy = true;
+        self.local_log_page = 0;
         let q = crate::activity_db::EditLogQuery {
-            project_root: if self.local_log_all_projects {
-                None
-            } else {
-                let ws = self.p4_config.workspace_dir.trim().to_string();
-                if ws.is_empty() { None } else { Some(ws) }
-            },
+            project_root: self.active_local_log_root(),
             day_filter: self.local_log_day_filter.clone(),
             time_filter: self.local_log_time_filter.clone(),
             action_filter: self.local_log_action_filter.clone(),
             search: self.local_log_search.clone(),
             asc: self.local_log_asc,
-            limit: 400,
+            limit: 2000,
         };
         let tx = self.tx.clone();
         thread::spawn(move || {
@@ -827,6 +911,66 @@ impl VersioningApp {
         } else {
             self.load_p4_diff(row.rel_path);
         }
+    }
+
+    pub fn snapshot_current_changes_to_db(&mut self) {
+        let active_root = self.active_local_log_root();
+        let p4_root = crate::activity_db::normalize_project_root(&self.p4_config.workspace_dir);
+        let active_user = if self.p4_config.user.trim().is_empty() {
+            std::env::var("USERNAME").unwrap_or_else(|_| "local".to_string())
+        } else {
+            self.p4_config.user.trim().to_string()
+        };
+        let mut recorded = 0usize;
+
+        if let Some(local_root) = active_root.filter(|r| !p4_root.eq_ignore_ascii_case(r)) {
+            for e in self
+                .compare_entries
+                .iter()
+                .filter(|e| e.status != CompareStatus::Identical)
+                .take(50)
+            {
+                let sz = e.left_size.or(e.right_size).unwrap_or(0);
+                crate::activity_db::record_edit_async(
+                    local_root.clone(),
+                    e.rel_path.clone(),
+                    "external_edit",
+                    "local_scan",
+                    active_user.clone(),
+                    sz,
+                    format!("Local status: {:?}", e.status),
+                    None,
+                );
+                recorded += 1;
+            }
+        } else {
+            let ws_path = std::path::Path::new(&p4_root);
+            for it in self.p4_visible_items.iter().take(50) {
+                let full = std::path::Path::new(&it.full_path);
+                let sz = std::fs::metadata(full).ok().map(|m| m.len()).unwrap_or(0);
+                let rel = if !it.rel_path.is_empty() {
+                    it.rel_path.clone()
+                } else {
+                    full.strip_prefix(ws_path)
+                        .unwrap_or(full)
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                };
+                crate::activity_db::record_edit_async(
+                    p4_root.clone(),
+                    rel,
+                    "external_edit",
+                    "scan_snapshot",
+                    active_user.clone(),
+                    sz,
+                    format!("P4 status: {}", it.tag),
+                    None,
+                );
+                recorded += 1;
+            }
+        }
+        self.status_banner = format!("Snapshotted {recorded} file(s) to SQLite Dev Log");
+        self.refresh_local_logs();
     }
 
     pub fn load_p4_cl(&mut self, cl: String) {

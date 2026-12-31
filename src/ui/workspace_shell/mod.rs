@@ -58,10 +58,10 @@ pub fn render_split_pane(
 ) -> (egui::Rect, egui::Rect) {
     let avail_w = ui.available_width();
     let avail_h = ui.available_height().max(180.0);
-    let grip = 5.0;
-    let (full_rect, _) = ui.allocate_exact_size(Vec2::new(avail_w, avail_h), egui::Sense::hover());
+    let grip = 8.0;
+    let (_, full_rect) = ui.allocate_space(Vec2::new(avail_w, avail_h));
 
-    let r = (*ratio).clamp(0.16, 0.72);
+    let r = (*ratio).clamp(0.16, 0.78);
     let max_left = (avail_w - grip - 200.0).max(min_left);
     let left_w = ((avail_w - grip) * r).clamp(min_left, max_left);
     let left_rect = egui::Rect::from_min_size(full_rect.min, Vec2::new(left_w, avail_h));
@@ -77,25 +77,31 @@ pub fn render_split_pane(
     ui.painter().rect_filled(left_rect, egui::CornerRadius::ZERO, theme::SIDEBAR);
     ui.painter().rect_filled(right_rect, egui::CornerRadius::ZERO, theme::BG);
 
-    let h_resp = ui.interact(handle_rect, ui.id().with(id_salt), egui::Sense::drag());
+    let h_resp = ui.interact(handle_rect, ui.id().with(id_salt), egui::Sense::click_and_drag());
     if h_resp.hovered() || h_resp.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
     if h_resp.dragged() {
         let nl = (left_w + h_resp.drag_delta().x).clamp(min_left, max_left);
         *ratio = nl / (avail_w - grip).max(1.0);
+        ui.ctx().request_repaint();
     }
-    let line_col = if h_resp.hovered() || h_resp.dragged() {
-        theme::ACCENT
-    } else {
-        theme::BORDER
-    };
+    let active = h_resp.hovered() || h_resp.dragged();
+    let line_col = if active { theme::ACCENT } else { theme::BORDER };
+    let stroke_w = if active { 2.0_f32 } else { 1.0_f32 };
     ui.painter().line_segment(
         [
             egui::Pos2::new(handle_rect.center().x, handle_rect.top()),
             egui::Pos2::new(handle_rect.center().x, handle_rect.bottom()),
         ],
-        egui::Stroke::new(1.0_f32, line_col),
+        egui::Stroke::new(stroke_w, line_col),
+    );
+    let mid_y = handle_rect.center().y;
+    let grip_col = if active { theme::ACCENT } else { theme::MUTED };
+    ui.painter().rect_filled(
+        egui::Rect::from_center_size(egui::Pos2::new(handle_rect.center().x, mid_y), Vec2::new(3.0, 28.0)),
+        egui::CornerRadius::same(2),
+        grip_col,
     );
     (left_rect, right_rect)
 }

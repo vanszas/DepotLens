@@ -279,20 +279,7 @@ impl VersioningApp {
                 WorkerMsg::ActivityDiffDone(rel, maybe_diff) => {
                     self.p4_diff_busy = false;
                     if let Some(unified) = maybe_diff {
-                        self.p4_file_diff = Some(FileDiffResult {
-                            rel_path: rel,
-                            is_binary: false,
-                            is_image: false,
-                            left_size: None,
-                            right_size: None,
-                            note: Some("Snapshot from SQLite local edit history".into()),
-                            full_rows: Vec::new(),
-                            hunk_rows: Vec::new(),
-                            hunk_count: 0,
-                            unified,
-                            added_lines: 0,
-                            removed_lines: 0,
-                        });
+                        self.p4_file_diff = Some(crate::activity_db::unified_to_diff_result(rel, unified));
                         self.p4_diff_error = None;
                         self.p4_right_tab = P4RightTab::Diff;
                     } else {
@@ -714,6 +701,7 @@ impl eframe::App for VersioningApp {
                         Page::Overview => "Overview",
                         Page::Perforce => "P4",
                         Page::Compare => "Compare",
+                        Page::Activity => "Dev Log",
                         Page::Mcp => "MCP",
                         Page::Settings => "Settings",
                     };
@@ -936,6 +924,18 @@ impl eframe::App for VersioningApp {
                     ui.add_space(6.0);
                     if ui::icons::nav_button(
                         ui,
+                        ui::icons::Icon::History,
+                        self.page == Page::Activity,
+                        "Local Dev Log (SQLite)",
+                    )
+                    .clicked()
+                    {
+                        self.page = Page::Activity;
+                        self.refresh_local_logs();
+                    }
+                    ui.add_space(6.0);
+                    if ui::icons::nav_button(
+                        ui,
                         ui::icons::Icon::Mcp,
                         self.page == Page::Mcp,
                         "MCP Server",
@@ -960,9 +960,9 @@ impl eframe::App for VersioningApp {
                 });
             });
 
-        // Main workspace: edge-to-edge for Compare & Perforce (GitHub Desktop style)
+        // Main workspace: edge-to-edge for Compare, Perforce & Dev Log
         let pad = match self.page {
-            Page::Compare | Page::Perforce => Margin::ZERO,
+            Page::Compare | Page::Perforce | Page::Activity => Margin::ZERO,
             _ => Margin::symmetric(12, 10),
         };
         egui::CentralPanel::default()
@@ -971,6 +971,7 @@ impl eframe::App for VersioningApp {
                 Page::Overview => ui::overview_view::show(self, ui),
                 Page::Perforce => ui::p4_view::show(self, ui),
                 Page::Compare => ui::compare_view::show(self, ui),
+                Page::Activity => ui::p4_view::show_local_activity_page(self, ui),
                 Page::Mcp => ui::mcp_view::show(self, ui),
                 Page::Settings => ui::settings_view::show(self, ui),
             });

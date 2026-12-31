@@ -228,9 +228,7 @@ impl VersioningApp {
                     self.preview_p4_sync(scope);
                 }
                 12 => {
-                    self.page = Page::Perforce;
-                    self.p4_tab = P4SubTab::Changes;
-                    self.history_mode_local = true;
+                    self.page = Page::Activity;
                     self.refresh_local_logs();
                 }
                 _ => {}
