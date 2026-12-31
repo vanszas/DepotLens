@@ -690,7 +690,60 @@ impl eframe::App for VersioningApp {
                     };
                     ui.label(RichText::new(title).size(12.5).color(theme::MUTED));
 
-                    ui.add_space(14.0);
+                    ui.add_space(10.0);
+                    let prof_lbl = if self.active_profile_name.is_empty() {
+                        "Profiles".to_string()
+                    } else {
+                        self.active_profile_name.clone()
+                    };
+                    let mut apply_prof: Option<String> = None;
+                    let mut del_prof: Option<String> = None;
+                    let mut save_prof = false;
+                    ui.menu_button(
+                        RichText::new(format!("{prof_lbl} v")).size(10.5).color(theme::TEXT),
+                        |ui| {
+                            if self.workspace_profiles.is_empty() {
+                                ui.label(RichText::new("No saved profiles").size(10.5).color(theme::MUTED));
+                            } else {
+                                for p in &self.workspace_profiles {
+                                    ui.horizontal(|ui| {
+                                        let is_act = p.name == self.active_profile_name;
+                                        if ui.selectable_label(is_act, &p.name).clicked() {
+                                            apply_prof = Some(p.name.clone());
+                                            ui.close_menu();
+                                        }
+                                        if ui.small_button("×").on_hover_text("Delete profile").clicked() {
+                                            del_prof = Some(p.name.clone());
+                                        }
+                                    });
+                                }
+                            }
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                ui.add_sized(
+                                    Vec2::new(120.0, 20.0),
+                                    egui::TextEdit::singleline(&mut self.new_profile_name)
+                                        .hint_text("Profile name..."),
+                                );
+                                if ui.small_button("Save Current").clicked() {
+                                    save_prof = true;
+                                    ui.close_menu();
+                                }
+                            });
+                        },
+                    );
+                    if let Some(n) = apply_prof {
+                        self.apply_workspace_profile(&n);
+                    }
+                    if let Some(n) = del_prof {
+                        self.delete_workspace_profile(&n);
+                    }
+                    if save_prof {
+                        let name = std::mem::take(&mut self.new_profile_name);
+                        self.save_current_as_profile(name);
+                    }
+
+                    ui.add_space(10.0);
                     if ui
                         .add(
                             egui::Button::new(

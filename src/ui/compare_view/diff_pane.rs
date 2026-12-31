@@ -272,6 +272,19 @@ pub(super) fn render_gh_diff_pane(app: &mut VersioningApp, parent_ui: &mut egui:
     }
 
     if diff.is_binary {
+        let lp = std::path::Path::new(app.left_path.trim()).join(&rel_path);
+        let rp = std::path::Path::new(app.right_path.trim()).join(&rel_path);
+        let ls = std::fs::metadata(&lp).ok().map(|m| m.len());
+        let rs = std::fs::metadata(&rp).ok().map(|m| m.len());
+        ui.add_space(16.0);
+        crate::ui::workspace_shell::render_binary_asset_diff_card(
+            ui,
+            &rel_path,
+            lp.is_file().then_some(lp.as_path()),
+            rp.is_file().then_some(rp.as_path()),
+            ls,
+            rs,
+        );
         return;
     }
 

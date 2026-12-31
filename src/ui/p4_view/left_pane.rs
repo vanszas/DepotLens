@@ -681,6 +681,63 @@ pub(super) fn render_p4_storage_left(app: &mut VersioningApp, bui: &mut egui::Ui
     if let Some(fp) = out.open_file_diff {
         app.load_p4_diff(fp);
     }
+    if let Some((name, is_dir)) = out.explain_path {
+        let ws = std::path::Path::new(app.p4_config.workspace_dir.trim());
+        let rules = crate::p4ignore::IgnoreRules::load_from_root_with_children(ws);
+        let ex = rules.explain_path(&name, is_dir);
+        app.p4_ignore_test_input = name.clone();
+        app.p4_ignore_explain_result = Some(if ex.ignored {
+            format!("IGNORED: `{name}` matched `{}` (scope: {})", ex.matched_rule.unwrap_or_default(), ex.scope)
+        } else if let Some(rule) = ex.matched_rule {
+            format!("TRACKED (negated): `{name}` matched `{rule}` (scope: {})", ex.scope)
+        } else {
+            format!("TRACKED: `{name}` — no .p4ignore rule matched")
+        });
+    }
+    if let Some(rule) = out.add_ignore_rule {
+        let r = rule.clone();
+        app.run_p4_write(format!("Add .p4ignore rule {r}"), move |cfg, dev| {
+            crate::vcs_p4::append_p4ignore_rules(
+                std::path::Path::new(cfg.workspace_dir.trim()),
+                ".p4ignore.txt",
+                dev,
+                &[r],
+            )
+        });
+    }
+    // Compact .p4ignore Rule Tester
+    bui.separator();
+    bui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let run_test = ui
+            .add_sized(
+                Vec2::new((ui.available_width() - 48.0).max(80.0), 20.0),
+                egui::TextEdit::singleline(&mut app.p4_ignore_test_input)
+                    .hint_text("Test path vs .p4ignore..."),
+            )
+            .lost_focus()
+            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if run_test || ui.small_button("Test").clicked() {
+            let q = app.p4_ignore_test_input.trim().to_string();
+            if !q.is_empty() {
+                let ws = std::path::Path::new(app.p4_config.workspace_dir.trim());
+                let rules = crate::p4ignore::IgnoreRules::load_from_root_with_children(ws);
+                let is_dir = q.ends_with('/');
+                let ex = rules.explain_path(&q, is_dir);
+                app.p4_ignore_explain_result = Some(if ex.ignored {
+                    format!("IGNORED: `{q}` matched `{}` ({})", ex.matched_rule.unwrap_or_default(), ex.scope)
+                } else if let Some(rule) = ex.matched_rule {
+                    format!("TRACKED (negated): `{q}` matched `{rule}` ({})", ex.scope)
+                } else {
+                    format!("TRACKED: `{q}` — no matching rule")
+                });
+            }
+        }
+    });
+    if let Some(ref res) = app.p4_ignore_explain_result {
+        let col = if res.starts_with("IGNORED") { theme::WARN } else { theme::ADDED };
+        bui.label(RichText::new(res).monospace().size(9.5).color(col));
+    }
 }
 
 pub(super) fn render_p4_changed_list(

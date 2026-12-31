@@ -657,6 +657,24 @@ pub fn p4_shelve(cfg: &P4Config, dev_mode: bool) -> Result<String, String> {
     run_p4(cfg, &["shelve"])
 }
 
+pub fn p4_shelve_cl(cfg: &P4Config, dev_mode: bool, cl: &str) -> Result<String, String> {
+    require_dev(dev_mode)?;
+    let target_cl = cl.trim();
+    if target_cl.is_empty() || target_cl.eq_ignore_ascii_case("default") {
+        return Err("Create a numbered changelist before shelving.".into());
+    }
+    run_p4(cfg, &["shelve", "-c", target_cl])
+}
+
+pub fn p4_delete_cl(cfg: &P4Config, dev_mode: bool, cl: &str) -> Result<String, String> {
+    require_dev(dev_mode)?;
+    let target_cl = cl.trim();
+    if target_cl.is_empty() || target_cl.eq_ignore_ascii_case("default") {
+        return Err("Cannot delete the default changelist.".into());
+    }
+    run_p4(cfg, &["change", "-d", target_cl])
+}
+
 pub fn preview_resolve(cfg: &P4Config, scope: &str) -> Result<Vec<String>, String> {
     let target = if scope.trim().is_empty() { "..." } else { scope.trim() };
     let out = run_p4(cfg, &["resolve", "-n", target])?;

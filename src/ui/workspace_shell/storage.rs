@@ -21,6 +21,8 @@ pub struct StoragePaneOutcome {
     pub do_refresh: bool,
     pub open_file_diff: Option<String>,
     pub review_folder: Option<String>,
+    pub explain_path: Option<(String, bool)>,
+    pub add_ignore_rule: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -586,6 +588,18 @@ pub fn render_storage_pane(
                     }
                     if ui.button("Open in Explorer").clicked() {
                         let _ = std::process::Command::new("explorer").arg(&p_clone).spawn();
+                        ui.close_menu();
+                    }
+                    if ui.button("Why ignored / tracked?").clicked() {
+                        out.explain_path = Some((name_cm.clone(), !is_file));
+                        ui.close_menu();
+                    }
+                    if ui.button("Add to .p4ignore").clicked() {
+                        out.add_ignore_rule = Some(if is_file {
+                            name_cm.clone()
+                        } else {
+                            format!("{name_cm}/")
+                        });
                         ui.close_menu();
                     }
                     if ui.button("Copy Path").clicked() {

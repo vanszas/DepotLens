@@ -332,3 +332,163 @@ pub fn paint_floating_table_row(
         );
     }
 }
+
+pub fn read_image_dimensions(path: &std::path::Path) -> Option<(u32, u32)> {
+    let data = std::fs::read(path).ok()?;
+    if data.len() >= 24 && &data[0..8] == b"\x89PNG\r\n\x1a\n" {
+        let w = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
+        let h = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
+        return Some((w, h));
+    }
+    if data.len() >= 26 && &data[0..2] == b"BM" {
+        let w = i32::from_le_bytes([data[18], data[19], data[20], data[21]]).unsigned_abs();
+        let h = i32::from_le_bytes([data[22], data[23], data[24], data[25]]).unsigned_abs();
+        return Some((w, h));
+    }
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext == "tga" && data.len() >= 18 {
+        let w = u16::from_le_bytes([data[12], data[13]]) as u32;
+        let h = u16::from_le_bytes([data[14], data[15]]) as u32;
+        if w > 0 && h > 0 {
+            return Some((w, h));
+        }
+    }
+    if (ext == "jpg" || ext == "jpeg") && data.len() >= 4 && data[0] == 0xFF && data[1] == 0xD8 {
+        let mut i = 2usize;
+        while i + 9 < data.len() {
+            if data[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            let marker = data[i + 1];
+            if marker == 0xC0 || marker == 0xC2 {
+                let h = u16::from_be_bytes([data[i + 5], data[i + 6]]) as u32;
+                let w = u16::from_be_bytes([data[i + 7], data[i + 8]]) as u32;
+                return Some((w, h));
+            }
+            if marker == 0xD8 || marker == 0xD9 || marker == 0x01 {
+                i += 2;
+                continue;
+            }
+            let seg_len = u16::from_be_bytes([data[i + 2], data[i + 3]]) as usize;
+            if seg_len < 2 {
+                break;
+            }
+            i += 2 + seg_len;
+        }
+    }
+    None
+}
+
+pub fn render_binary_asset_diff_card(
+    ui: &mut egui::Ui,
+    rel_path: &str,
+    left_path: Option<&std::path::Path>,
+    right_path: Option<&std::path::Path>,
+    left_size: Option<u64>,
+    right_size: Option<u64>,
+) {
+    let ext = rel_path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let is_img = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp" | "tga" | "webp");
+    let is_ue = matches!(ext.as_str(), "uasset" | "umap" | "ubulk" | "uptnl");
+    let kind_lbl = if is_img {
+        "IMAGE ASSET"
+    } else if is_ue {
+        "UE5 ASSET"
+    } else {
+        "BINARY FILE"
+    };
+    let ls = left_size.unwrap_or(0);
+    let rs = right_size.unwrap_or(0);
+    let delta = rs as i128 - ls as i128;
+    let delta_pct = if ls > 0 {
+        format!("{:+.1}%", (delta as f64 / ls as f64) * 100.0)
+    } else if rs > 0 {
+        "NEW".to_string()
+    } else {
+        "0%".to_string()
+    };
+    let delta_col = if delta > 0 {
+        theme::WARN
+    } else if delta < 0 {
+        theme::ADDED
+    } else {
+        theme::MUTED
+    };
+    let left_dim = if is_img { left_path.and_then(read_image_dimensions) } else { None };
+    let right_dim = if is_img { right_path.and_then(read_image_dimensions) } else { None };
+
+    egui::Frame::new()
+        .fill(theme::PANEL)
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_max_width(560.0);
+            ui.horizontal(|ui| {
+                theme::badge(ui, kind_lbl, theme::ACCENT, theme::NAV_ACTIVE_BG);
+                ui.add(egui::Label::new(RichText::new(rel_path).monospace().strong().size(12.0).color(theme::TEXT)).truncate());
+            });
+            ui.add_space(12.0);
+            ui.columns(2, |cols| {
+                egui::Frame::new()
+                    .fill(theme::SIDEBAR)
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(12))
+                    .show(&mut cols[0], |ui| {
+                        ui.label(RichText::new("BEFORE (A)").size(9.5).color(theme::MUTED));
+                        ui.label(RichText::new(crate::vcs_p4::format_size_bytes(ls)).monospace().strong().size(16.0).color(theme::TEXT));
+                        if let Some((w, h)) = left_dim {
+                            ui.label(RichText::new(format!("{w} x {h} px")).monospace().size(10.5).color(theme::MUTED));
+                        }
+                        if let Some(lp) = left_path {
+                            ui.add_space(4.0);
+                            if ui.small_button("Open Before").clicked() {
+                                let _ = std::process::Command::new("explorer").arg(lp).spawn();
+                            }
+                        }
+                    });
+                egui::Frame::new()
+                    .fill(theme::SIDEBAR)
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(12))
+                    .show(&mut cols[1], |ui| {
+                        ui.label(RichText::new("AFTER (B)").size(9.5).color(theme::MUTED));
+                        ui.label(RichText::new(crate::vcs_p4::format_size_bytes(rs)).monospace().strong().size(16.0).color(theme::TEXT));
+                        if let Some((w, h)) = right_dim {
+                            ui.label(RichText::new(format!("{w} x {h} px")).monospace().size(10.5).color(theme::MUTED));
+                        }
+                        if let Some(rp) = right_path {
+                            ui.add_space(4.0);
+                            if ui.small_button("Open After").clicked() {
+                                let _ = std::process::Command::new("explorer").arg(rp).spawn();
+                            }
+                        }
+                    });
+            });
+            ui.add_space(10.0);
+            let sign = if delta >= 0 { "+" } else { "-" };
+            ui.label(
+                RichText::new(format!(
+                    "Delta: {sign}{} ({delta_pct})",
+                    crate::vcs_p4::format_size_bytes(delta.unsigned_abs() as u64)
+                ))
+                .monospace()
+                .strong()
+                .size(11.5)
+                .color(delta_col),
+            );
+            let max_s = ls.max(rs).max(1) as f32;
+            let bar_w = ui.available_width().max(120.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 8.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(4), theme::SIDEBAR);
+            let after_w = (rs as f32 / max_s) * bar_w;
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(rect.min, Vec2::new(after_w.max(2.0), rect.height())),
+                egui::CornerRadius::same(4),
+                delta_col,
+            );
+        });
+}

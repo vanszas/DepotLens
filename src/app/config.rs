@@ -1,5 +1,16 @@
 use super::*;
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WorkspaceProfile {
+    pub name: String,
+    pub p4_workspace: String,
+    pub p4_port: String,
+    pub p4_user: String,
+    pub p4_client: String,
+    pub left_path: String,
+    pub right_path: String,
+}
+
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub(super) struct SavedConfig {
     pub(super) left_path: String,
@@ -31,6 +42,10 @@ pub(super) struct SavedConfig {
     pub(super) console_height: f32,
     #[serde(default = "default_commit_h")]
     pub(super) p4_commit_panel_h: f32,
+    #[serde(default)]
+    pub(super) profiles: Vec<WorkspaceProfile>,
+    #[serde(default)]
+    pub(super) active_profile: String,
 }
 
 fn default_compare_split() -> f32 { 0.30 }
@@ -333,6 +348,8 @@ impl VersioningApp {
             p4_review_show_phases: self.p4_review_show_phases,
             console_height: self.console_height,
             p4_commit_panel_h: self.p4_commit_panel_h,
+            profiles: self.workspace_profiles.clone(),
+            active_profile: self.active_profile_name.clone(),
         };
         if let Some(path) = config_path() {
             if let Some(parent) = path.parent() {
@@ -344,6 +361,64 @@ impl VersioningApp {
         }
     }
 
+
+    pub fn save_current_as_profile(&mut self, name: String) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let prof = WorkspaceProfile {
+            name: trimmed.to_string(),
+            p4_workspace: self.p4_config.workspace_dir.clone(),
+            p4_port: self.p4_config.port.clone(),
+            p4_user: self.p4_config.user.clone(),
+            p4_client: self.p4_config.client.clone(),
+            left_path: self.left_path.clone(),
+            right_path: self.right_path.clone(),
+        };
+        if let Some(existing) = self
+            .workspace_profiles
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(trimmed))
+        {
+            *existing = prof;
+        } else {
+            self.workspace_profiles.push(prof);
+        }
+        self.active_profile_name = trimmed.to_string();
+        self.status_banner = format!("Saved profile: {trimmed}");
+        self.save_config();
+    }
+
+    pub fn apply_workspace_profile(&mut self, name: &str) {
+        let Some(prof) = self
+            .workspace_profiles
+            .iter()
+            .find(|p| p.name == name)
+            .cloned()
+        else {
+            return;
+        };
+        self.p4_config.workspace_dir = prof.p4_workspace;
+        self.p4_config.port = prof.p4_port;
+        self.p4_config.user = prof.p4_user;
+        self.p4_config.client = prof.p4_client;
+        self.left_path = prof.left_path;
+        self.right_path = prof.right_path;
+        self.active_profile_name = prof.name.clone();
+        self.p4_depot_tree_cache.clear();
+        self.save_config();
+        self.refresh_p4();
+        self.status_banner = format!("Switched to profile: {}", prof.name);
+    }
+
+    pub fn delete_workspace_profile(&mut self, name: &str) {
+        self.workspace_profiles.retain(|p| p.name != name);
+        if self.active_profile_name == name {
+            self.active_profile_name.clear();
+        }
+        self.save_config();
+    }
 
     pub fn check_github_update(&mut self) {
         let mut slug = self.github_repo.trim().to_string();

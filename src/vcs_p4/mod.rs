@@ -38,6 +38,7 @@ pub struct P4Snapshot {
     pub info: BTreeMap<String, String>,
     pub opened: Vec<P4OpenedFile>,
     pub changes: Vec<P4Changelist>,
+    pub pending_changes: Vec<P4Changelist>,
     pub status_lines: Vec<String>,
     pub p4_available: bool,
     pub error: Option<String>,
@@ -198,6 +199,34 @@ pub fn read_snapshot(cfg: &P4Config) -> P4Snapshot {
         }
         if let Some(c) = current {
             snap.changes.push(c);
+        }
+    }
+
+    let client_name = snap
+        .info
+        .get("Client name")
+        .cloned()
+        .unwrap_or_else(|| cfg.client.clone());
+    if !client_name.trim().is_empty() {
+        if let Ok(pending_out) = run_p4(cfg, &["changes", "-s", "pending", "-c", client_name.trim()]) {
+            for line in pending_out.lines() {
+                let t = line.trim();
+                if !t.starts_with("Change ") {
+                    continue;
+                }
+                let parts: Vec<&str> = t.split_whitespace().collect();
+                let number = parts.get(1).copied().unwrap_or("").to_string();
+                let date = parts.get(3).copied().unwrap_or("").to_string();
+                let user_client = parts.get(5).copied().unwrap_or("").to_string();
+                let description = t.split('\'').nth(1).unwrap_or("").trim().to_string();
+                snap.pending_changes.push(P4Changelist {
+                    number,
+                    date,
+                    user_client,
+                    status: "pending".into(),
+                    description,
+                });
+            }
         }
     }
 

@@ -7,6 +7,14 @@ struct Rule {
     dir_only: bool,
     pattern: String,
     scope_prefix: Option<String>,
+    raw_rule: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct IgnoreExplanation {
+    pub ignored: bool,
+    pub matched_rule: Option<String>,
+    pub scope: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -102,13 +110,18 @@ impl IgnoreRules {
                 dir_only,
                 pattern: norm,
                 scope_prefix: scope_prefix.clone(),
+                raw_rule: raw_line.trim().to_string(),
             });
         }
     }
 
     pub fn is_ignored(&self, rel_path: &str, is_dir: bool) -> bool {
+        self.explain_path(rel_path, is_dir).ignored
+    }
+
+    pub fn explain_path(&self, rel_path: &str, is_dir: bool) -> IgnoreExplanation {
         if self.rules.is_empty() {
-            return false;
+            return IgnoreExplanation::default();
         }
         let norm = rel_path
             .replace('\\', "/")
@@ -116,6 +129,8 @@ impl IgnoreRules {
             .to_ascii_lowercase();
 
         let mut ignored = false;
+        let mut matched_rule: Option<String> = None;
+        let mut scope = String::from("root");
         for rule in &self.rules {
             let target = if let Some(ref sp) = rule.scope_prefix {
                 if norm == *sp {
@@ -134,11 +149,12 @@ impl IgnoreRules {
             };
             let file_name = target.rsplit('/').next().unwrap_or(target);
             if rule.dir_only && !is_dir {
-                // Also match any descendant inside an ignored directory
                 if !target.split('/').any(|seg| wildcard_match(&rule.pattern, seg)) {
                     continue;
                 }
                 ignored = !rule.negated;
+                matched_rule = Some(rule.raw_rule.clone());
+                scope = rule.scope_prefix.clone().unwrap_or_else(|| "root".into());
                 continue;
             }
             let matched = if rule.anchored || rule.pattern.contains('/') {
@@ -152,9 +168,15 @@ impl IgnoreRules {
             };
             if matched {
                 ignored = !rule.negated;
+                matched_rule = Some(rule.raw_rule.clone());
+                scope = rule.scope_prefix.clone().unwrap_or_else(|| "root".into());
             }
         }
-        ignored
+        IgnoreExplanation {
+            ignored,
+            matched_rule,
+            scope,
+        }
     }
 }
 
@@ -238,5 +260,19 @@ mod tests {
         assert!(r.is_ignored("MyGame/Binaries/Win64/Game.pdb", false));
         assert!(!r.is_ignored("MyGame/Plugins/Shared/Keep.pdb", false));
         assert!(!r.is_ignored("Other/Game.pdb", false));
+    }
+
+    #[test]
+    fn explains_matching_and_negated_rules() {
+        let mut r = IgnoreRules::default();
+        r.parse_str_with_prefix("*.pdb\n!Plugins/Shared/Keep.pdb\n", "MyGame");
+        let ex1 = r.explain_path("MyGame/Binaries/Win64/Game.pdb", false);
+        assert!(ex1.ignored);
+        assert_eq!(ex1.matched_rule.as_deref(), Some("*.pdb"));
+        assert_eq!(ex1.scope, "mygame");
+
+        let ex2 = r.explain_path("MyGame/Plugins/Shared/Keep.pdb", false);
+        assert!(!ex2.ignored);
+        assert_eq!(ex2.matched_rule.as_deref(), Some("!Plugins/Shared/Keep.pdb"));
     }
 }
