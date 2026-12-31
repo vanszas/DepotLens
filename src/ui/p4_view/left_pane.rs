@@ -36,10 +36,10 @@ pub(super) fn render_p4_left_pane(
                     egui::TextEdit::singleline(&mut app.p4_files_search).hint_text("Filter... (Ctrl+F)"),
                 );
                 let is_list = app.p4_flat_view;
-                if icons::button(ui, Icon::All, Vec2::splat(22.0), is_list, false, "Mode Langsung (Flat list)").clicked() {
+                if icons::button(ui, Icon::All, Vec2::splat(22.0), is_list, false, "Flat list").clicked() {
                     app.p4_flat_view = true;
                 }
-                if icons::button(ui, Icon::Folder, Vec2::splat(22.0), !is_list, false, "Mode Folder (Tree view)").clicked() {
+                if icons::button(ui, Icon::Folder, Vec2::splat(22.0), !is_list, false, "Folder tree").clicked() {
                     app.p4_flat_view = false;
                 }
                 if app.p4_status_busy || app.p4_silent_busy {
@@ -61,9 +61,8 @@ pub(super) fn render_p4_left_pane(
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for (tab, icon, tip) in [
                     (P4SubTab::Pending, Icon::Changed, format!("Changed ({total_cnt})")),
-                    (P4SubTab::Storage, Icon::Storage, "Disk Size / Folder Review".to_string()),
+                    (P4SubTab::Storage, Icon::Folder, "Workspace & Disk Size".to_string()),
                     (P4SubTab::Depot, Icon::Depot, "Depot browser".to_string()),
-                    (P4SubTab::Files, Icon::Folder, "Workspace files".to_string()),
                     (P4SubTab::Team, Icon::Team, "Team activity & workspaces".to_string()),
                     (P4SubTab::Changes, Icon::History, format!("History ({cl_cnt})")),
                     (P4SubTab::Info, Icon::Info, "Server info & DEV log".to_string()),
@@ -89,8 +88,8 @@ pub(super) fn render_p4_left_pane(
                     ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
                     for (f, label, col, tip) in [
                         (CompareFilter::Modified, format!("M {mod_cnt}"), theme::MODIFIED, "Modified"),
-                        (CompareFilter::OnlyRight, format!("+{add_cnt}"), theme::ADDED, "Added (Bertambah)"),
-                        (CompareFilter::OnlyLeft, format!("-{del_cnt}"), theme::ERROR, "Deleted / Missing (Berkurang)"),
+                        (CompareFilter::OnlyRight, format!("+{add_cnt}"), theme::ADDED, "Added"),
+                        (CompareFilter::OnlyLeft, format!("-{del_cnt}"), theme::ERROR, "Deleted / Missing"),
                         (CompareFilter::Changed, format!("All {total_cnt}"), theme::ACCENT, "All changed"),
                     ] {
                         let act = app.p4_status_filter == f;
@@ -336,9 +335,8 @@ pub(super) fn render_p4_left_pane(
 
     match app.p4_tab {
         P4SubTab::Pending => render_p4_changed_list(app, &mut bui, visible_items),
-        P4SubTab::Storage => render_p4_storage_left(app, &mut bui),
+        P4SubTab::Storage | P4SubTab::Files => render_p4_storage_left(app, &mut bui),
         P4SubTab::Depot => render_p4_depot_browser(app, &mut bui),
-        P4SubTab::Files => render_p4_browser(app, &mut bui),
         P4SubTab::Team => render_p4_team(app, &mut bui),
         P4SubTab::Changes => render_p4_history(app, &mut bui),
         P4SubTab::Info => render_p4_info(app, &mut bui),
@@ -680,6 +678,14 @@ pub(super) fn render_p4_storage_left(app: &mut VersioningApp, bui: &mut egui::Ui
     }
     if let Some(fp) = out.open_file_diff {
         app.load_p4_diff(fp);
+    }
+    if let Some(ep) = out.edit_inline_file {
+        app.open_inline_editor(ep);
+    }
+    if let Some(f) = out.checkout_file {
+        app.run_p4_write(format!("p4 edit {f}"), move |cfg, dev| {
+            crate::vcs_p4::p4_edit(&cfg, dev, &f)
+        });
     }
     if let Some((rel, is_dir)) = out.explain_path {
         let ws = std::path::Path::new(app.p4_config.workspace_dir.trim());

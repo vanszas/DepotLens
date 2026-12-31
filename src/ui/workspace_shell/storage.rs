@@ -23,6 +23,8 @@ pub struct StoragePaneOutcome {
     pub review_folder: Option<String>,
     pub explain_path: Option<(String, bool)>,
     pub add_ignore_rule: Option<String>,
+    pub checkout_file: Option<String>,
+    pub edit_inline_file: Option<PathBuf>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -580,6 +582,14 @@ pub fn render_storage_pane(
                     if is_file {
                         if ui.button("Open Diff").clicked() {
                             out.open_file_diff = Some(p_str.clone());
+                            ui.close_menu();
+                        }
+                        if ui.button("Edit Inline").clicked() {
+                            out.edit_inline_file = Some(p_clone.clone());
+                            ui.close_menu();
+                        }
+                        if matches!(mode, StorageMode::P4Upload) && ui.button("Checkout (p4 edit)").clicked() {
+                            out.checkout_file = Some(p_str.clone());
                             ui.close_menu();
                         }
                     } else if ui.button("Review Code in Folder").clicked() {
