@@ -1,0 +1,15 @@
+/target/
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.p8
+*.mobileprovision
+*.cer
+*.keystore
+*.jks
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
